@@ -3,6 +3,37 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.15.0
+
+**Requires Go 1.27.5** (was 1.27.4) **and brings Azugo v0.52.** No source change in the kit: every exported symbol,
+signature and behaviour of its own is as in v1.14.0.
+
+### Changed
+
+- **Azugo v0.52.1, Azugo Core v0.52.1, OpenTelemetry for Azugo v0.52.0 and fasthttp v1.83.0**, with the remaining
+  dependency graph refreshed (OpenTelemetry v1.48.0, otelhttp v0.73.0, `nats.go` v1.56.0, `golang.org/x/net` v0.65.0,
+  `golang.org/x/crypto` v0.61.0, gRPC v1.86.0). A service that takes this version inherits Azugo v0.52, so read what it
+  changes for the service:
+  - **Cookies are secure by default.** Every `ctx.Cookie.Set` and `Clear` without the new `azugo.CookieInsecure()`
+    gets HttpOnly, SameSite=Lax (unless an option sets it), an empty Domain, and, when the request is TLS or the app is
+    not in development, Secure and a `__Host-` (root path) or `__Secure-` (scoped path) name prefix; HttpOnly, Domain,
+    Path and Secure cannot be loosened by an option. A cookie a browser script must read (an anti-forgery token, say)
+    needs `CookieInsecure()`, or stays unread. `azugo.CookieDefaultSecurity()` is removed, so the build stops where it is
+    called. `ctx.Cookie.Get` reads exactly the name `Set` writes and no longer falls back to another prefix variant.
+  - **A request context after its request ends:** `Value()` and `Deadline()` answer nothing, and `Err()` stays
+    `context.Canceled` once `Done()` has closed (the panic `context: internal error: missing cancel error` is gone). Work
+    that outlives the handler on a detached request context (`context.WithoutCancel(ctx)`) no longer reads its trace
+    span, correlation id or user from it.
+  - **Forwarded headers are read from the right:** only the values of the `REVERSE_PROXY_LIMIT` nearest proxies
+    (default 1) count, and `REVERSE_PROXY_LIMIT=0` now means none. A trusted proxy's `X-Forwarded-Prefix` goes before
+    the base path in `BasePath()`, `BaseURL()`, redirects and default cookie paths.
+  - **New:** `ctx.IsSameOrigin()`, `ctx.IsCrossOrigin()` and `middleware.CrossOriginProtection`.
+  - **Core:** the `http_client` configuration section now applies to the app's own HTTP client, a named client's
+    `base_url` is validated, and an error answer's body is read only up to 1 MiB.
+  - **fasthttp v1.83.0** (Azugo itself is built on v1.81.0) is a security release: received request trailers are no
+    longer read as headers, a form body is parsed only under the exact `application/x-www-form-urlencoded` media type,
+    secure error messages carry no request data, and an HTTPS-to-HTTP redirect drops credentials.
+
 ## v1.14.0
 
 ### Fixed
