@@ -3,6 +3,33 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.16.0
+
+**Brings Azugo v0.53.** No source change in the kit: every exported symbol, signature and behaviour of its own is as in
+v1.15.0.
+
+### Changed
+
+- **Azugo v0.53.0, Azugo Core v0.52.2 and OpenTelemetry for Azugo v0.53.0**, with the remaining dependency graph
+  refreshed (`valkey-go` v1.0.81, `golang.org/x/crypto` v0.62.0). A service that takes this version inherits them:
+  - **A proxy listed by address stays trusted** after the real-address middleware: `ctx.IsTrustedProxy()` judges the
+    connection's peer, no longer the client address taken from the headers, so with `REVERSE_PROXY_TRUSTED_IPS` as an
+    address list `IsTLS()`, `Host()` and the forwarded prefix now work (they were ignored). Code that rewrites the remote
+    address uses `ctx.SetRemoteAddr`, which keeps the peer.
+  - **`ctx.JSON` writes into a pooled buffer** that is taken back once the response is written: do not keep
+    `ctx.Response().Body()` past that; copy what must outlive the request.
+  - **`ctx.Accepts` and `ctx.AcceptsExplicit` honour `q` weights:** the most specific range decides, and one with `q=0`
+    is refused.
+  - **New:** `ctx.SetTraceContext`, `ctx.TraceID()` and `ctx.SpanID()`.
+  - OpenTelemetry for Azugo's `nethttp.Transport` now returns an `http.RoundTripper`, no longer an
+    `*otelhttp.Transport`.
+
+### Missed in v1.15.0's notes
+
+- v1.15.0 brought otelhttp v0.73.0: the span of an outgoing call through the kit's client is named by the method alone
+  (`GET`, was `HTTP GET`), and the client's request body-size metric and `url.scheme` metric attribute are recorded only
+  when switched on (`OTEL_GO_X_HTTP_METRICS_OPTIN`, `OTEL_GO_X_HTTP_METRIC_ATTRIBUTES_OPTIN`).
+
 ## v1.15.0
 
 **Requires Go 1.27.5** (was 1.27.4) **and brings Azugo v0.52.** No source change in the kit: every exported symbol,
