@@ -2,6 +2,7 @@ package errors
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 
 	corehttp "azugo.io/core/http"
@@ -327,30 +328,67 @@ func builtinTitleForReasonOK(reason string) (string, bool) {
 	}
 }
 
-// titleForStatus is the fallback title when only a status is known (an error
-// that carries no code).
+// titleForStatus is the fallback title, for an error that carries no code or a
+// code with no title of its own. A server error without an entry here stays
+// generic: its title must tell the caller nothing about the inside.
 func titleForStatus(status int) string {
 	switch status {
 	case fasthttp.StatusBadRequest:
 		return "Bad request"
 	case fasthttp.StatusUnauthorized:
 		return "Unauthorized"
+	case fasthttp.StatusPaymentRequired:
+		return "Payment required"
 	case fasthttp.StatusForbidden:
 		return "Forbidden"
 	case fasthttp.StatusNotFound:
 		return "Not found"
+	case fasthttp.StatusMethodNotAllowed:
+		return "Method not allowed"
+	case fasthttp.StatusNotAcceptable:
+		return "Not acceptable"
+	case fasthttp.StatusProxyAuthRequired:
+		return "Proxy authentication required"
+	case fasthttp.StatusRequestTimeout:
+		return "Request timeout"
 	case fasthttp.StatusConflict:
 		return "Conflict"
 	case fasthttp.StatusGone:
 		return "No longer available"
+	case fasthttp.StatusLengthRequired:
+		return "Length required"
+	case fasthttp.StatusPreconditionFailed:
+		return "Precondition failed"
 	case fasthttp.StatusRequestEntityTooLarge:
 		return "Payload too large"
+	case fasthttp.StatusRequestURITooLong:
+		return "URI too long"
 	case fasthttp.StatusUnsupportedMediaType:
 		return "Unsupported media type"
+	case fasthttp.StatusRequestedRangeNotSatisfiable:
+		return "Range not satisfiable"
+	case fasthttp.StatusExpectationFailed:
+		return "Expectation failed"
+	case fasthttp.StatusMisdirectedRequest:
+		return "Misdirected request"
 	case fasthttp.StatusUnprocessableEntity:
 		return "Unprocessable entity"
+	case fasthttp.StatusLocked:
+		return "Locked"
+	case fasthttp.StatusFailedDependency:
+		return "Failed dependency"
+	case http.StatusTooEarly:
+		return "Too early"
+	case fasthttp.StatusUpgradeRequired:
+		return "Upgrade required"
+	case fasthttp.StatusPreconditionRequired:
+		return "Precondition required"
 	case fasthttp.StatusTooManyRequests:
 		return "Too many requests"
+	case fasthttp.StatusRequestHeaderFieldsTooLarge:
+		return "Request header fields too large"
+	case fasthttp.StatusUnavailableForLegalReasons:
+		return "Unavailable for legal reasons"
 	case fasthttp.StatusNotImplemented:
 		return "Not implemented"
 	case fasthttp.StatusBadGateway:
