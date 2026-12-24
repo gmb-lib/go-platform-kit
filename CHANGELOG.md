@@ -3,6 +3,16 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.16.1
+
+### Fixed
+
+- **A problem with a client-error status is no longer titled "Internal server error"** when its code has no title of its
+  own: 402, 405 to 408, 411, 412, 414, 416, 417, 421, 423 to 426, 428, 431 and 451 now carry their status's name (for
+  example "Precondition failed" and "Precondition required"). A code's own title and `WithTitle` still win, and status and
+  code are unchanged. Server errors without a title stay "Internal server error". Nothing to do, unless a test expects
+  the old title.
+
 ## v1.16.0
 
 **Brings Azugo v0.53.** No source change in the kit: every exported symbol, signature and behaviour of its own is as in

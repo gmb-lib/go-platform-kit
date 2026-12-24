@@ -2,6 +2,7 @@ package errors
 
 import (
 	stderrors "errors"
+	"net/http"
 	"testing"
 
 	azugo "azugo.io/azugo"
@@ -151,24 +152,58 @@ func TestTitleForStatus_CoversEveryStandardStatus(t *testing.T) {
 	// return, so an emitter never has to override the title by hand just
 	// because the reason falls outside the taxonomy table.
 	cases := map[int]string{
-		fasthttp.StatusBadRequest:            "Bad request",
-		fasthttp.StatusUnauthorized:          "Unauthorized",
-		fasthttp.StatusForbidden:             "Forbidden",
-		fasthttp.StatusNotFound:              "Not found",
-		fasthttp.StatusConflict:              "Conflict",
-		fasthttp.StatusGone:                  "No longer available",
-		fasthttp.StatusRequestEntityTooLarge: "Payload too large",
-		fasthttp.StatusUnsupportedMediaType:  "Unsupported media type",
-		fasthttp.StatusUnprocessableEntity:   "Unprocessable entity",
-		fasthttp.StatusTooManyRequests:       "Too many requests",
-		fasthttp.StatusNotImplemented:        "Not implemented",
-		fasthttp.StatusBadGateway:            "Upstream unavailable",
-		fasthttp.StatusServiceUnavailable:    "Service unavailable",
-		fasthttp.StatusGatewayTimeout:        "Upstream timeout",
-		fasthttp.StatusTeapot:                "Internal server error",
+		fasthttp.StatusBadRequest:                   "Bad request",
+		fasthttp.StatusUnauthorized:                 "Unauthorized",
+		fasthttp.StatusPaymentRequired:              "Payment required",
+		fasthttp.StatusForbidden:                    "Forbidden",
+		fasthttp.StatusNotFound:                     "Not found",
+		fasthttp.StatusMethodNotAllowed:             "Method not allowed",
+		fasthttp.StatusNotAcceptable:                "Not acceptable",
+		fasthttp.StatusProxyAuthRequired:            "Proxy authentication required",
+		fasthttp.StatusRequestTimeout:               "Request timeout",
+		fasthttp.StatusConflict:                     "Conflict",
+		fasthttp.StatusGone:                         "No longer available",
+		fasthttp.StatusLengthRequired:               "Length required",
+		fasthttp.StatusPreconditionFailed:           "Precondition failed",
+		fasthttp.StatusRequestEntityTooLarge:        "Payload too large",
+		fasthttp.StatusRequestURITooLong:            "URI too long",
+		fasthttp.StatusUnsupportedMediaType:         "Unsupported media type",
+		fasthttp.StatusRequestedRangeNotSatisfiable: "Range not satisfiable",
+		fasthttp.StatusExpectationFailed:            "Expectation failed",
+		fasthttp.StatusMisdirectedRequest:           "Misdirected request",
+		fasthttp.StatusUnprocessableEntity:          "Unprocessable entity",
+		fasthttp.StatusLocked:                       "Locked",
+		fasthttp.StatusFailedDependency:             "Failed dependency",
+		http.StatusTooEarly:                         "Too early",
+		fasthttp.StatusUpgradeRequired:              "Upgrade required",
+		fasthttp.StatusPreconditionRequired:         "Precondition required",
+		fasthttp.StatusTooManyRequests:              "Too many requests",
+		fasthttp.StatusRequestHeaderFieldsTooLarge:  "Request header fields too large",
+		fasthttp.StatusUnavailableForLegalReasons:   "Unavailable for legal reasons",
+		fasthttp.StatusNotImplemented:               "Not implemented",
+		fasthttp.StatusBadGateway:                   "Upstream unavailable",
+		fasthttp.StatusServiceUnavailable:           "Service unavailable",
+		fasthttp.StatusGatewayTimeout:               "Upstream timeout",
+		// Unused by HTTP, and a server error must tell the caller nothing.
+		fasthttp.StatusTeapot:                  "Internal server error",
+		fasthttp.StatusHTTPVersionNotSupported: "Internal server error",
+		fasthttp.StatusInsufficientStorage:     "Internal server error",
+		fasthttp.StatusLoopDetected:            "Internal server error",
 	}
 
 	for status, want := range cases {
 		qt.Check(t, qt.Equals(titleForStatus(status), want), qt.Commentf("status %d", status))
 	}
+}
+
+func TestNewProblem_PreconditionTitleFollowsStatus(t *testing.T) {
+	p := NewProblem("err:config:versionMoved", WithStatus(fasthttp.StatusPreconditionFailed))
+	qt.Check(t, qt.Equals(p.Title, "Precondition failed"))
+
+	p = NewProblem("err:config:versionRequired", WithStatus(fasthttp.StatusPreconditionRequired))
+	qt.Check(t, qt.Equals(p.Title, "Precondition required"))
+
+	// A code's own title wins over the status's.
+	p = NewProblem("err:config:conflict", WithStatus(fasthttp.StatusPreconditionFailed))
+	qt.Check(t, qt.Equals(p.Title, "Conflict"))
 }
