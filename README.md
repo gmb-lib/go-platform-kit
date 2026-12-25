@@ -71,6 +71,26 @@ tracing, and the correlation middleware installed.
 | `httpclient` | outbound defaults + correlation/app-instance header propagation (`CorrelationOptions`, or `SetCorrelationHeaders` for a hand-built request) |
 | `propagation` | dependency-free leaf: carries the correlation id and app instance id across a `context.Context`-only hop (the on-behalf/DPoP client, background jobs) |
 
+### Redelivery — `broker/natsbroker`
+
+A message whose handling fails is delivered again after a wait that starts at 1 s and doubles each time, up to
+5 minutes (`ConsumerConfig.FirstRetryDelay`, `MaxRetryDelay`). The number of deliveries is not limited unless
+`MaxDeliver` sets a limit. A message that is not a valid envelope is terminated at once and logged as an error, without
+its content.
+
+Messages are not handled in order once one of them is waiting. Waiting messages also count towards the server's
+`MaxAckPending` (1000 by default): when that many are failing, no new ones are delivered until some succeed or are
+ended.
+
+### What never reaches the log
+
+Fields named for credentials, secrets and document content are dropped and personal data is masked. In
+addresses, wherever a line holds one (the access log's included), the values of sign-in query parameters
+such as `state`, `code` and `ticket` are masked; `observability.DefaultRedactionPolicy` holds the lists.
+
+A DPoP nonce challenge (`DPoP-Nonce` with `error="use_dpop_nonce"`, both set with `ctx.Header.SetAlways`
+before `ctx.Error`) is logged at debug level; every other refusal stays a warning.
+
 ### Error auditing — `Options.OnFailure`
 
 A service that wants a record of every error it returns sets one hook; the kit calls it and
