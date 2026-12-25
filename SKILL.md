@@ -90,6 +90,10 @@ it **before** registering service routes so correlation and the renderer wrap th
 > (step 1); a second call double-registers the trace middleware. Configure tracing via `OTEL_*` env vars
 > only. Holds for every `go-platform-kit` service.
 
+**The caller's address is not traced.** The kit drops `client.address`, `network.peer.address` and
+`network.peer.port` from every server span; read the address in the request log (`source.ip`). Do not pass
+`opentelemetry.TracerProvider` in `TracingOptions`: it replaces the provider that drops them.
+
 **Need custom instrumentation** (e.g. DB query tracing) beyond the built-in router/HTTP-client/cache
 spans? Pass it through `Options.TracingOptions` — `Setup` forwards the `opentelemetry.Option` values to
 the one `opentelemetry.Use` it owns, so you keep `Setup` instead of dropping to a hand-rolled `Use`

@@ -3,6 +3,16 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.18.0
+
+### Changed
+
+- **The caller's address is no longer in the traces.** A server span carries no `client.address`,
+  `network.peer.address` or `network.peer.port`, for every route of a service that boots through `platform.Setup`.
+  The request log keeps `source.ip`. A dashboard or query that reads one of the three from a trace finds nothing.
+  A service that passes its own `opentelemetry.TracerProvider` in `TracingOptions` gets the framework's spans
+  unchanged.
+
 ## v1.17.0
 
 ### Changed
