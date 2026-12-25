@@ -3,6 +3,7 @@ package errors
 import (
 	"encoding/json"
 	stderrors "errors"
+	"strings"
 	"time"
 
 	azugo "azugo.io/azugo"
@@ -301,9 +302,26 @@ func traceThread(ctx *azugo.Context) string {
 	return ids.CorrelationID
 }
 
+// isNonceChallenge reports whether the answer being rendered asks a DPoP caller
+// to repeat the request with a server nonce. It is read off the answer itself:
+// the status, the nonce and the use_dpop_nonce error code together. The code
+// writing such an answer must set both headers with ctx.Header.SetAlways before
+// it calls ctx.Error: headers set afterwards are not on the response yet when the
+// line is written, and the answer is then logged like any other refusal.
+func isNonceChallenge(ctx *azugo.Context, status int) bool {
+	if status != fasthttp.StatusUnauthorized && status != fasthttp.StatusBadRequest {
+		return false
+	}
+
+	h := &ctx.Response().Header
+
+	return len(h.Peek("DPoP-Nonce")) > 0 &&
+		strings.Contains(string(h.Peek("WWW-Authenticate")), `error="use_dpop_nonce"`)
+}
+
 // logProblem emits the uniform error log line for a rendered error. Server
 // errors (5xx) log at Error, client errors (4xx) at Warn, so a level>=error
-// view surfaces only genuine failures. The correlation id, trace id, and span
+// view surfaces only genuine failures; a DPoP nonce challenge logs at Debug. The correlation id, trace id, and span
 // id are added by the correlation middleware (they ride ctx.Log()); this adds
 // the error specifics. detail is a SafeError, so it never leaks to the logs.
 func logProblem(ctx *azugo.Context, p *Problem, public bool) {
@@ -326,7 +344,11 @@ func logProblem(ctx *azugo.Context, p *Problem, public bool) {
 		fields = append(fields, zap.Bool("error.field_errors_dropped", true))
 	}
 
-	if p.Status >= fasthttp.StatusInternalServerError {
+	// A nonce challenge is a step of the protocol, not a refusal: the caller
+	// repeats the request with the nonce (RFC 9449, sections 8 and 9).
+	if isNonceChallenge(ctx, p.Status) {
+		ctx.Log().Debug("dpop nonce challenge", fields...)
+	} else if p.Status >= fasthttp.StatusInternalServerError {
 		ctx.Log().Error("request error", fields...)
 	} else {
 		ctx.Log().Warn("request error", fields...)

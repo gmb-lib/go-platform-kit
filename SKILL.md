@@ -250,6 +250,12 @@ the originating `source`, the `trace_id`, and a bounded hop `chain`. The rendere
 every error once, correlated** (code + status + trace id, via `ctx.Log()`; 5xx at `Error`, 4xx at
 `Warn`), so a failure is always joinable to its request even when the handler logged nothing.
 
+**A DPoP nonce challenge logs at `Debug`** as `dpop nonce challenge`, not as a `request error`: the
+caller repeats the request with the nonce. The renderer knows it by the answer (401 or 400, a
+`DPoP-Nonce` header and `error="use_dpop_nonce"` in `WWW-Authenticate`), so the code that writes it
+sets both headers **with `ctx.Header.SetAlways`, before `ctx.Error`**. Set afterwards, they reach
+the caller but the line stays a warning.
+
 ```go
 import pkerrors "github.com/gmb-lib/go-platform-kit/errors"
 ```
@@ -584,8 +590,14 @@ _ = conn.EnsureStream(ctx, natsbroker.StreamConfig{
 cons, _ := natsbroker.NewConsumer(ctx, conn, natsbroker.ConsumerConfig{
     Stream: "AUDIT", Durable: "eidas-audit", FilterSubject: "audit.signing",
 }, store, handler, log)
-_ = cons.Start(ctx) // success acks; any error naks → JetStream redelivers. Stop() to halt.
+_ = cons.Start(ctx) // success acks; a failure is delivered again after a growing wait. Stop() to halt.
 ```
+
+**A failed message waits, and is never given up.** The wait is 1 s after the first failure and doubles up to 5 minutes
+(`FirstRetryDelay`, `MaxRetryDelay`), with no maximum number of deliveries unless `MaxDeliver` sets one. A message that
+is not a valid envelope cannot be cured by a redelivery: it is terminated and logged once as an error. A handler must
+not wrap `broker.ErrInvalidEvent` in a failure worth retrying, and must not rely on the order of messages: a waiting one
+is overtaken by the next.
 
 Connection material comes from the platform `Broker` config (`BROKER_URL` / `BROKER_TLS_*`).
 `Consumer` is framework-agnostic (`Start`/`Stop`), so the same code runs standalone or
@@ -614,6 +626,15 @@ ctx.Log().Info("issued token",
     zap.String("document_id", id),     // kept
 )
 ```
+
+**Addresses lose their sign-in values too.** In the message and the text fields of every line, the
+framework's access log included, the value of a query parameter named in
+`RedactionPolicy.QueryParams` (`state`, `code`, `nonce`, `code_challenge`, `ticket`,
+`login_hint`, the tokens and the rest, listed in `observability/redaction.go`) is written as
+`[REDACTED]`; the name stays. A value that is itself an address carrying one of them is masked
+whole. A route that takes a new one-time or identifying value in its query adds the name to that
+list. Lists and maps of addresses are not looked into, and spans are not rewritten: the server
+span holds no query, an outbound client span of a bespoke client holds the whole address.
 
 Override the policy via `platform.Options.Redaction` only to **add** keys, never to weaken
 the defaults. Metric naming helpers live in `observability` (`IncCounter`,

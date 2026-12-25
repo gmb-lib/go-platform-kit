@@ -3,6 +3,36 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.17.0
+
+### Changed
+
+- **`broker/natsbroker`: a failed message now waits before it is delivered again.** The wait is 1 s after the first
+  failure and doubles with each delivery of that message, up to 5 minutes; it was redelivered at once, without end.
+  There is still no maximum number of deliveries unless `ConsumerConfig.MaxDeliver` sets one. Order between messages is
+  not kept while one is waiting, and waiting messages count towards the server's `MaxAckPending`.
+- **A message that is not a valid envelope is terminated, not redelivered**, and logged once as an error with its
+  subject, stream sequence and reason, never its content.
+- **Log lines no longer hold the values of sign-in query parameters.** `state`, `code`, `nonce`, `code_challenge`,
+  `ticket`, `login_hint`, the token parameters and the rest of the new `RedactionPolicy.QueryParams` are written as
+  `[REDACTED]` wherever a message or a text field holds an address, the access log's line, `url.query`, `url.full`
+  and referrer included; a parameter value that is an address carrying one of them is masked whole. Such addresses
+  are followed three deep, and past that a value that still holds parameters is masked whole. It applies to every
+  service on `platform.Setup`, and to a parameter of the same name that means something else. A service that builds
+  its own `RedactionPolicy` instead of adding to the default has to list them.
+- **A DPoP nonce challenge is logged at debug level** (`dpop nonce challenge`) instead of as a `request error`
+  warning, when the answer carries `DPoP-Nonce` and `error="use_dpop_nonce"` at the time it is rendered: set both
+  with `ctx.Header.SetAlways` before `ctx.Error`. Code that sets them after `ctx.Error` logs as before, which
+  includes the authentication middleware of go-authbyte v0.55.0. The `OnFailure` hook is called as before.
+- The error `broker.Dispatch` returns for such a message no longer quotes the decoder's text. Code that matched that
+  text should use `errors.Is(err, broker.ErrInvalidEvent)`.
+
+### Added
+
+- `broker.ErrInvalidEvent`.
+- `observability.RedactionPolicy.QueryParams`.
+- `natsbroker.ConsumerConfig.FirstRetryDelay` and `MaxRetryDelay`.
+
 ## v1.16.1
 
 ### Fixed

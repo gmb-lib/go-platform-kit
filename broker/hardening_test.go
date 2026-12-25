@@ -61,6 +61,19 @@ func TestDispatch_HandlerFailureIsRetriable(t *testing.T) {
 	qt.Check(t, qt.Equals(calls, 2), qt.Commentf("failed attempt + successful retry; duplicate skipped"))
 }
 
+func TestDispatch_InvalidEventIsDistinguishable(t *testing.T) {
+	handler := func(context.Context, *broker.Envelope) error { return errors.New("sink unavailable") }
+
+	for _, payload := range []string{"not json", `{"occurred_at":"yesterday"}`, `{}`} {
+		err := broker.Dispatch(context.Background(), []byte(payload), nil, handler)
+		qt.Check(t, qt.ErrorIs(err, broker.ErrInvalidEvent), qt.Commentf("payload %s", payload))
+	}
+
+	err := broker.Dispatch(context.Background(), payloadFor(t, "ev-handler-1"), nil, handler)
+	qt.Assert(t, qt.IsNotNil(err))
+	qt.Check(t, qt.IsFalse(errors.Is(err, broker.ErrInvalidEvent)))
+}
+
 // failingMarkStore wraps the memory store and fails MarkProcessed once.
 type failingMarkStore struct {
 	*broker.MemoryIdempotencyStore

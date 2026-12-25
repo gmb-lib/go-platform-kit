@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -114,6 +115,129 @@ func TestIntegration_PublishConsume(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the consumed event")
 	}
+}
+
+// TestIntegration_FailedMessageWaits proves on a real server what the unit tests
+// can only show as the call made: the server holds a failed message back for the
+// delay asked for, also when that is longer than AckWait, and delivers others
+// meanwhile. An unreadable message is delivered once. Skipped unless
+// NATS_TEST_URL is set.
+func TestIntegration_FailedMessageWaits(t *testing.T) {
+	url := os.Getenv("NATS_TEST_URL")
+	if url == "" {
+		t.Skip("set NATS_TEST_URL to run the JetStream integration test")
+	}
+
+	conn, err := Connect(Config{URL: url, Name: "natsbroker-test"})
+	qt.Assert(t, qt.IsNil(err))
+
+	defer conn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	_ = conn.JetStream().DeleteStream(ctx, "AUDIT_RETRY_TEST")
+
+	qt.Assert(t, qt.IsNil(conn.EnsureStream(ctx, StreamConfig{
+		Name:     "AUDIT_RETRY_TEST",
+		Subjects: []string{"audit.retry.>"},
+	})))
+
+	type delivery struct {
+		id string
+		at time.Time
+	}
+
+	got := make(chan delivery, 100)
+	failures := 0 // read and written by the one consuming goroutine only
+	handler := func(_ context.Context, ev *broker.Envelope) error {
+		got <- delivery{id: ev.EventID, at: time.Now()}
+
+		if ev.EventID == "failing" && failures < 2 {
+			failures++
+
+			return errors.New("sink unavailable")
+		}
+
+		return nil
+	}
+
+	const firstDelay = 2 * time.Second
+
+	cons, err := NewConsumer(ctx, conn, ConsumerConfig{
+		Stream:          "AUDIT_RETRY_TEST",
+		Durable:         "natsbroker-retry-test",
+		FilterSubject:   "audit.retry.signing",
+		AckWait:         time.Second,
+		FirstRetryDelay: firstDelay,
+	}, broker.NewMemoryIdempotencyStore(), handler, nil)
+	qt.Assert(t, qt.IsNil(err))
+
+	tr := NewTransport(conn)
+	qt.Assert(t, qt.IsNil(tr.Publish(ctx, "audit.retry.signing", "unreadable", []byte("not an envelope"))))
+
+	for _, id := range []string{"failing", "healthy"} {
+		payload, merr := json.Marshal(&broker.Envelope{
+			EventID:    id,
+			OccurredAt: time.Now().UTC(),
+			EventType:  "signing.applied",
+			Categories: []broker.Category{broker.CategorySigning},
+			Outcome:    broker.OutcomeSuccess,
+		})
+		qt.Assert(t, qt.IsNil(merr))
+		qt.Assert(t, qt.IsNil(tr.Publish(ctx, "audit.retry.signing", id, payload)))
+	}
+
+	qt.Assert(t, qt.IsNil(cons.Start(ctx)))
+
+	defer cons.Stop()
+
+	var order []string
+
+	var failing []time.Time
+
+	for len(order) < 4 {
+		select {
+		case d := <-got:
+			order = append(order, d.id)
+
+			if d.id == "failing" {
+				failing = append(failing, d.at)
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out; delivered so far: %v", order)
+		}
+	}
+
+	qt.Check(t, qt.DeepEquals(order, []string{"failing", "healthy", "failing", "failing"}))
+	qt.Assert(t, qt.HasLen(failing, 3))
+
+	// The server's own timer may be a little early against this clock.
+	const slack = 100 * time.Millisecond
+
+	qt.Check(t, qt.IsTrue(failing[1].Sub(failing[0]) >= firstDelay-slack))
+	qt.Check(t, qt.IsTrue(failing[2].Sub(failing[1]) >= 2*firstDelay-slack))
+
+	// Nothing is left waiting: the failing one was acknowledged in the end, and
+	// the unreadable one was ended, not kept for another delivery.
+	stream, err := conn.JetStream().Consumer(ctx, "AUDIT_RETRY_TEST", "natsbroker-retry-test")
+	qt.Assert(t, qt.IsNil(err))
+
+	pending := -1
+
+	for range 20 {
+		info, ierr := stream.Info(ctx)
+		qt.Assert(t, qt.IsNil(ierr))
+
+		pending = info.NumAckPending
+		if pending == 0 && info.NumPending == 0 {
+			break
+		}
+
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	qt.Check(t, qt.Equals(pending, 0))
 }
 
 func TestMaxBytes_UnlimitedIsExplicit(t *testing.T) {

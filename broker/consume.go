@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/gmb-lib/go-platform-kit/observability"
 )
@@ -34,9 +35,50 @@ type IdempotencyStore interface {
 	MarkProcessed(ctx context.Context, eventID string) error
 }
 
+// ErrInvalidEvent matches (errors.Is) the error Dispatch returns for a payload
+// that does not decode as an envelope or fails Validate. No redelivery can cure
+// such a message, so a caller should end it rather than ask for it again; a
+// handler must therefore not return an error that wraps this one for a failure
+// that is worth retrying. The error's text never quotes the payload, so it is
+// safe to log; the decoder's own error stays reachable through errors.As.
+var ErrInvalidEvent = errors.New("broker: invalid event")
+
+type invalidEventError struct {
+	reason string
+	err    error
+}
+
+func (e *invalidEventError) Error() string        { return e.reason }
+func (e *invalidEventError) Unwrap() error        { return e.err }
+func (e *invalidEventError) Is(target error) bool { return target == ErrInvalidEvent }
+
+// decodeError words a decoding failure without the decoder's text, which can
+// quote the value it could not read.
+func decodeError(err error) error {
+	reason := "broker: decode envelope: payload does not decode as an envelope"
+
+	var (
+		syntax *json.SyntaxError
+		typ    *json.UnmarshalTypeError
+		when   *time.ParseError
+	)
+
+	switch {
+	case errors.As(err, &syntax):
+		reason = fmt.Sprintf("broker: decode envelope: not valid JSON at byte %d", syntax.Offset)
+	case errors.As(err, &typ):
+		reason = fmt.Sprintf("broker: decode envelope: wrong JSON type for field %q", typ.Field)
+	case errors.As(err, &when):
+		reason = "broker: decode envelope: a time field is not a valid time"
+	}
+
+	return &invalidEventError{reason: reason, err: err}
+}
+
 // Dispatch decodes a raw broker payload into an envelope and invokes handler,
 // deduplicating redeliveries via store. A payload that fails to decode or
-// validate is rejected without invoking the handler.
+// validate is rejected without invoking the handler, with an error that matches
+// ErrInvalidEvent.
 //
 // Delivery semantics: **at-least-once handler invocation, never-lost events.**
 // The event id is marked processed only after the handler succeeds; if the
@@ -57,13 +99,14 @@ func Dispatch(ctx context.Context, payload []byte, store IdempotencyStore, handl
 	if err := json.Unmarshal(payload, ev); err != nil {
 		incConsume(outcomeInvalid)
 
-		return fmt.Errorf("broker: decode envelope: %w", err)
+		return decodeError(err)
 	}
 
 	if err := ev.Validate(); err != nil {
 		incConsume(outcomeInvalid)
 
-		return err
+		// Validate's messages name the missing field only.
+		return &invalidEventError{reason: err.Error(), err: err}
 	}
 
 	if store != nil {
