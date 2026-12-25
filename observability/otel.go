@@ -28,6 +28,10 @@ import (
 // one, therefore never runs for them. A span name formatter in opts is still
 // asked first and is handed the key among its arguments: it must name a span by
 // the operation and the instance, never by the key.
+//
+// No server span carries the caller's address (client.address,
+// network.peer.address, network.peer.port): the request log keeps it. A tracer
+// provider in opts replaces the one that drops them.
 func EnableTracing(app *azugo.App, cfg *opentelemetry.Configuration, opts ...opentelemetry.Option) error {
 	if cfg == nil {
 		cfg = &opentelemetry.Configuration{}
@@ -39,7 +43,7 @@ func EnableTracing(app *azugo.App, cfg *opentelemetry.Configuration, opts ...ope
 		cfg.ServiceName = app.AppName
 	}
 
-	own := []opentelemetry.Option{cacheTracing(otel.GetMeterProvider), rateLimitTracing()}
+	own := []opentelemetry.Option{callerAddressFree(), cacheTracing(otel.GetMeterProvider), rateLimitTracing()}
 	t, err := opentelemetry.Use(app, cfg, append(own, opts...)...)
 	if err != nil {
 		return err
