@@ -157,7 +157,7 @@ func (c *redactCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore
 
 // Write scrubs the message and the per-call fields before writing.
 func (c *redactCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
-	ent.Message = c.policy.maskQuery(ent.Message)
+	ent.Message = c.policy.maskText(ent.Message)
 
 	return c.Core.Write(ent, c.policy.scrub(fields))
 }
@@ -232,7 +232,7 @@ func (p *RedactionPolicy) scrubText(f zapcore.Field) zapcore.Field {
 		prefix = "?"
 	}
 
-	masked := p.maskQuery(prefix + text)
+	masked := p.maskText(prefix + text)
 	if masked == prefix+text {
 		return f
 	}
@@ -279,7 +279,7 @@ func (p *RedactionPolicy) maskError(err error, depth int) (error, bool) {
 		return err, false
 	}
 
-	out := maskedError{text: p.maskQuery(text)}
+	out := maskedError{text: p.maskText(text)}
 	changed := out.text != text
 
 	if group, isGroup := err.(interface{ Errors() []error }); isGroup {
@@ -311,7 +311,7 @@ func (p *RedactionPolicy) maskError(err error, depth int) (error, bool) {
 
 	if _, rich := err.(fmt.Formatter); rich {
 		verbose := fmt.Sprintf("%+v", err)
-		out.verbose = p.maskQuery(verbose)
+		out.verbose = p.maskText(verbose)
 		changed = changed || out.verbose != verbose
 	}
 
