@@ -55,7 +55,7 @@ func (a *App) init() error {
 ```
 
 After `Setup` the service has standardized logging + redaction, metrics, OpenTelemetry
-tracing, and the correlation middleware installed.
+tracing, and the correlation middleware installed, and the query of a request kept out of the request log.
 
 ## Packages
 
@@ -69,6 +69,7 @@ tracing, and the correlation middleware installed.
 | `broker` | `Publisher`/`Dispatch` + `IdempotencyStore` over the frozen event envelope (at-least-once handling, mark-after-success dedup) |
 | `broker/natsbroker` | NATS JetStream concrete impl — publish `Transport` + durable pull `Consumer` + `Connect`/`EnsureStream`; **opt-in**, the only package importing `nats.go` |
 | `httpclient` | outbound defaults + correlation/app-instance header propagation (`CorrelationOptions`, or `SetCorrelationHeaders` for a hand-built request) |
+| `web` | `PathParam` — a route parameter decoded once — and `SecurityHeaders`, the protective headers of a public-facing service |
 | `propagation` | dependency-free leaf: carries the correlation id and app instance id across a `context.Context`-only hop (the on-behalf/DPoP client, background jobs) |
 
 ### Redelivery — `broker/natsbroker`
@@ -84,12 +85,45 @@ ended.
 
 ### What never reaches the log
 
-Fields named for credentials, secrets and document content are dropped and personal data is masked. In
-addresses, wherever a line holds one (the access log's included), the values of sign-in query parameters
-such as `state`, `code` and `ticket` are masked; `observability.DefaultRedactionPolicy` holds the lists.
+Fields named for credentials, secrets and document content are dropped and personal data is masked.
+
+The query of a request is not in the request log at all: `Setup` cuts it, and the query and fragment of the
+referrer, before the framework writes its line. Handlers still read both, and a redirect keeps its query. It
+holds for routes registered after `Setup`, on an app whose request logger was installed before it, as
+`server.New` does. Anything that runs after the handler (a stream writer, a hijack handler, a goroutine kept by it)
+reads the query before the handler returns.
+
+A request the server refuses before routing it is reported with its raw bytes in the error; the redacting logger
+replaces them, so the line says why it was refused and between which addresses, and nothing of the request but a
+host or port that is not valid. A line written through the HTTP server's own `ctx.Logger()` begins with the whole
+address and is not covered: log with `ctx.Log()`.
+
+In every other address a line holds (in a message or an error's text, say), the values of sign-in query
+parameters such as `state`, `code` and `ticket` are masked and the rest stays;
+`observability.DefaultRedactionPolicy` holds the lists. So do not log an address whose query holds what a
+person typed.
 
 A DPoP nonce challenge (`DPoP-Nonce` with `error="use_dpop_nonce"`, both set with `ctx.Header.SetAlways`
 before `ctx.Error`) is logged at debug level; every other refusal stays a warning.
+
+### Headers of a public-facing service — `web.SecurityHeaders`
+
+`Setup` does not install it; the service that browsers reach takes it itself, before it registers its routes:
+
+```go
+a.UsePriority(web.SecurityHeaders)
+```
+
+Every answer then carries `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY`, errors, redirects, 404 and 405
+included. A value the handler sets stays, also on the answer a panic or an error rendered further out puts in its
+place. `app.Use` works too for the routes registered after it, but misses the refusals of a middleware registered earlier, such as the
+framework's rate limit. What the server answers before a request reaches the router carries none of them.
+
+It sends no `Strict-Transport-Security`. That header is a statement about the HTTPS host, for the proxy that
+ends TLS to make: the service behind it usually speaks plain HTTP and does not know which host names and
+subdomains are served over HTTPS, and a browser holds to the statement for as long as it says. It sends no
+`Content-Security-Policy` either: a service that answers pages has its own.
 
 ### Error auditing — `Options.OnFailure`
 

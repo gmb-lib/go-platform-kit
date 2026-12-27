@@ -47,6 +47,10 @@ type FailureEvent struct {
 // once the request completes. Never retain it or hand it to a goroutine -
 // copy what is needed from FailureEvent, which is self-sufficient for that.
 //
+// After a panic the request has already been cut for the request log (see
+// platform.Setup): ctx shows an empty query and a referrer without its query
+// and fragment. A hook that needs either takes it elsewhere.
+//
 // It must not panic and should swallow its own errors (log and continue) -
 // Handler recovers a panicking hook, but that is a last resort, not a
 // contract to lean on.

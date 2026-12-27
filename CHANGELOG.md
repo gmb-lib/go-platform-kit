@@ -3,6 +3,45 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.19.0
+
+### Security: a refused request is no longer written into the log
+
+- **What stood in the log, credentials included.** A request the server refuses before it is routed (a space or a
+  tab in its target, a header without a colon, a missing or a second `Host`, a bad `Content-Length` and the like) was
+  reported by the server itself in one line holding the request's raw bytes: its query, its referrer, its `Cookie`
+  and its `Authorization` header, unmasked. No handler and no route had to exist for it.
+- **Which line changes.** `error when serving connection "…"<->"…": error when reading request headers: …`. Every
+  quoted text after that last part, the `contents: …` included, is now `[REDACTED]`; the two addresses, the reason
+  and the buffer size stay. The same is done for the errors of reading response headers and trailers, wherever
+  such an error is logged: in a message, an error field or a wrapped error.
+- **What to do:** logs already written still hold it. Look for `error when reading request headers` and
+  `contents:`, remove those lines or restrict who reads them, and treat tokens and cookies found there as exposed.
+  A service gets the cut through `platform.Setup` (or `observability.EnableRedaction`); no code change is needed.
+
+### Changed
+
+- **The query of a request is no longer in the request log.** For every service that boots through `platform.Setup`,
+  the access line and its `url.full` carry the path alone, and there is no `url.query` or `url.fragment` field. The
+  referrer keeps its origin and path and loses its query and fragment. A redirect, a 404 and a 405 are logged the
+  same way. Handlers read the query and the `Referer` header as before, a redirect's `Location` keeps the query,
+  and traces are unchanged.
+- **What to do:** a dashboard, alert or search that reads a query or a referrer's query from the request log finds
+  nothing. A middleware of your own that cleared the query for the log can be removed. Call `platform.Setup` after
+  `server.New` and before registering routes: a route registered earlier still logs its query. Anything that runs
+  after the handler (a stream writer, a hijack handler, a goroutine kept by it) reads the query before the handler
+  returns.
+- After a panic the `OnFailure` hook sees an empty query and a referrer without its query and fragment.
+- Every other log line keeps its query handling: the values of sign-in parameters are masked by name, so an address your own
+  code logs still keeps the rest of its query.
+
+### Added
+
+- **`web.SecurityHeaders`**, a middleware a public-facing service takes itself
+  (`app.UsePriority(web.SecurityHeaders)`, before registering routes): `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY` on every answer. A value the handler
+  set stays, after a panic or a later error too. `Setup` does not install it. It sends no `Strict-Transport-Security`; set that on the proxy that ends TLS.
+
 ## v1.18.0
 
 ### Changed

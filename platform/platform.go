@@ -69,7 +69,12 @@ type Options struct {
 // the active trace_id. Inert when no OTLP endpoint is configured.
 // 2. Redaction — wraps the application logger so no log line can leak a secret
 // or PII. Must be installed before any request is served.
-// 3. Correlation — installs the middleware that binds correlation_id and the
+// 3. Request log — the query of a request, and the query and fragment of its
+// referrer, are cut before the framework's request logger writes its line.
+// It holds for every route registered after Setup and for the framework's
+// own answers (redirect, 404, 405), with the request logger installed
+// before Setup, as azugo's server.New does.
+// 4. Correlation — installs the middleware that binds correlation_id and the
 // trace ids to each request and to every log line.
 //
 // After Setup the service has standardized logging+redaction, metrics, tracing,
@@ -93,12 +98,17 @@ func Setup(app *azugo.App, opts Options) error {
 	// 2. Log redaction — compliance guardrail.
 	observability.EnableRedaction(app, opts.Redaction)
 
-	// 3. Correlation middleware — the project-only piece. Runs
+	// 3. The request log gets no query. A priority middleware, so it runs inside
+	// the framework's request logger (which the server installs first) and
+	// outside everything registered with Use.
+	app.UsePriority(withoutQueryInRequestLog)
+
+	// 4. Correlation middleware — the project-only piece. Runs
 	// after the tracing middleware (registered in step 1) so trace_id/span_id
 	// are available to bind alongside correlation_id.
 	app.Use(correlation.Middleware())
 
-	// 4. Uniform error envelope (RFC 9457). One global handler renders every
+	// 5. Uniform error envelope (RFC 9457). One global handler renders every
 	// error — produced here or relayed from downstream — as
 	// application/problem+json with a stable code, this service as the source,
 	// and the request trace id, replacing both the hand-rolled error bodies and

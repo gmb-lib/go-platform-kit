@@ -31,7 +31,7 @@ consumer may run a newer azugo, and its own Go version is unaffected.
 | `…/errors` | the RFC 9457 `problem+json` envelope (`Problem`/`PublicProblem`), produce (`NewProblem`) + relay (`ParseProblem`/`Relay`), the uniform renderer, the `err:domain:reason` taxonomy, and the `FailureHook` error-audit seam (§4.5) |
 | `…/broker` | `Publisher`/`Consumer` over the frozen event envelope |
 | `…/httpclient` | outbound defaults + correlation/app-instance header propagation (`CorrelationOptions`, `SetCorrelationHeaders`) |
-| `…/web` | `PathParam(ctx, key)` — a route parameter decoded once (the router hands back the raw, still percent-encoded segment) |
+| `…/web` | `PathParam(ctx, key)` — a route parameter decoded once (the router hands back the raw, still percent-encoded segment); `SecurityHeaders` — protective headers of a public-facing service (§7.1) |
 | `…/propagation` | dependency-free leaf (stdlib only): carries the correlation id **and the app instance id** across a hop that only sees a `context.Context` — the on-behalf/DPoP client and background jobs |
 
 ---
@@ -82,9 +82,10 @@ func (a *App) init() error {
 ```
 
 `Setup` wires, in order: **(1)** OpenTelemetry tracing (so trace ids exist), **(2)** log
-redaction, **(3)** the correlation middleware, and **(4)** the uniform error renderer (§4) — so
-every error response is one `application/problem+json` envelope, logged once and correlated. Call
-it **before** registering service routes so correlation and the renderer wrap them.
+redaction, **(3)** the cut of the query from the request log (§7), **(4)** the correlation middleware,
+and **(5)** the uniform error renderer (§4) — so every error response is one
+`application/problem+json` envelope, logged once and correlated. Call it **before** registering
+service routes so the query cut, correlation and the renderer wrap them.
 
 > **⚠ HARD RULE — never call `opentelemetry.Use` yourself.** `platform.Setup` already enables tracing
 > (step 1); a second call double-registers the trace middleware. Configure tracing via `OTEL_*` env vars
@@ -631,8 +632,21 @@ ctx.Log().Info("issued token",
 )
 ```
 
-**Addresses lose their sign-in values too.** In the message and the text fields of every line, the
-framework's access log included, the value of a query parameter named in
+**The request log holds no query.** A middleware `Setup` installs on the priority chain, inside the
+framework's request logger, cuts the request's query (and anything after a `#`) once the handler has
+answered, and the query and fragment of the referrer: the access line's message, `url.full`,
+`url.query` and `http.request.referer` never hold them. Handlers, redirects and spans see the request
+whole. It needs the request logger installed before `Setup` (`server.New` does) and covers routes
+registered after it. Do not add a clearing middleware of your own. Anything that runs after the
+handler (a stream writer, a hijack handler, a goroutine kept by it) reads the query before the
+handler returns; after a panic the `OnFailure` hook sees it already cut.
+
+**The server's own errors lose the raw request.** A request refused before routing is reported with
+its bytes (query, cookies, `Authorization`) quoted in the error; the redacting core replaces every
+quoted text after the header-reading errors with `[REDACTED]`, in messages and error fields.
+
+**Other addresses lose their sign-in values.** In the message and the text fields of every other line
+(an error's text, a line a service writes itself), the value of a query parameter named in
 `RedactionPolicy.QueryParams` (`state`, `code`, `nonce`, `code_challenge`, `ticket`,
 `login_hint`, the tokens and the rest, listed in `observability/redaction.go`) is written as
 `[REDACTED]`; the name stays. A value that is itself an address carrying one of them is masked
@@ -643,6 +657,15 @@ span holds no query, an outbound client span of a bespoke client holds the whole
 Override the policy via `platform.Options.Redaction` only to **add** keys, never to weaken
 the defaults. Metric naming helpers live in `observability` (`IncCounter`,
 `ObserveSeconds`) on Azugo's VictoriaMetrics registry.
+
+### 7.1 Protective headers — `web.SecurityHeaders`
+
+A service that browsers reach takes it itself, before registering routes; `Setup` does not install
+it: `a.UsePriority(web.SecurityHeaders)`. Every answer carries `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY`; a handler's own value
+stands, across a panic or a later error too. `app.Use` misses refusals of middleware registered earlier (the rate
+limit). `Strict-Transport-Security` belongs on the proxy that ends TLS, and a content policy to the
+service that answers the pages: do not add either here.
 
 ---
 
@@ -667,3 +690,5 @@ If it is not a genuine every-service concern, it does not belong in `go-platform
 | Outbound | `httpclient.Outbound` + `CorrelationOptions` (or `SetCorrelationHeaders`) | over `ctx.HTTPClient()`; forwards both ids |
 | Broker | `broker.NewPublisher` / `broker.Dispatch` | `Envelope`, idempotent consume |
 | Redaction | automatic | `ctx.Log()`; policy via `Options.Redaction` |
+| Query in the request log | automatic | cut whole by `Setup`, the referrer's too (§7) |
+| Protective headers | `web.SecurityHeaders` | `app.UsePriority(...)` on a public-facing service only (§7.1) |
