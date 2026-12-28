@@ -3,6 +3,28 @@
 Notable changes to this library, newest first. Versions are git tags; this file is written
 for whoever bumps the dependency.
 
+## v1.20.0
+
+### Changed
+
+- **The start waits for secret files that are not there yet.** Every file named by a `<NAME>_FILE` variable of the
+  environment has to exist and hold something before the configuration is read; the wait is 30 seconds at most,
+  `SECRET_FILE_WAIT` changes it and `0` turns it off. Until now a service that was started a moment before the agent
+  that writes its secrets read them as not set, ended, and ran only at the next try, so the first deploy of a new
+  version was reported as failed. The variables waited for are named on standard error, without path or value.
+- **What stays:** a file that never comes is read as not set and the service's own validation decides, only half a
+  minute later. A deploy that only looks whether the container runs therefore learns of a missing secret later. The
+  framework's `health` command, which container health checks run, never waits.
+- **What is not waited for:** a secret's file that a configuration file names, and not a variable.
+- **What to do:** call `BaseConfiguration.Bind` first in your own `Bind`, before you read a secret (the documented
+  order). A service that names a file it can do without says so: `config.New(config.WithoutWaitFor("SOME_FILE"))`,
+  otherwise every start without that file takes the half minute. `SSL_CERT_FILE` is not waited for, nor is a file whose
+  value is given directly as well. A test that names a missing file on purpose sets `SECRET_FILE_WAIT` to `0`.
+
+### Added
+
+- `config.WithoutWaitFor` and `config.Option`; `config.New` takes options. `BaseConfiguration.SecretFileWait`.
+
 ## v1.19.0
 
 ### Security: a refused request is no longer written into the log

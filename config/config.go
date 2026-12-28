@@ -20,6 +20,8 @@
 package config
 
 import (
+	"time"
+
 	azugocfg "azugo.io/azugo/config"
 	corecfg "azugo.io/core/config"
 	"azugo.io/core/validation"
@@ -52,26 +54,53 @@ type BaseConfiguration struct {
 
 	// Broker is the message-broker connection + TLS material (env BROKER_*).
 	Broker *Broker `mapstructure:"broker"`
+
+	// SecretFileWait is how long the start waits for the files that <NAME>_FILE
+	// variables name (env SECRET_FILE_WAIT, 30s when unset, 0 to not wait). Read
+	// from the environment alone: the wait comes before any configuration file.
+	SecretFileWait time.Duration `mapstructure:"secret_file_wait" validate:"gte=0"`
+
+	// notWaitedFor holds the variables WithoutWaitFor named.
+	notWaitedFor []string
 }
 
 // New returns a BaseConfiguration with the embedded Azugo configuration
 // initialized. Services build their own configuration on top of it:
 //
 //	&Configuration{BaseConfiguration: config.New()}
-func New() *BaseConfiguration {
-	return &BaseConfiguration{
+func New(opts ...Option) *BaseConfiguration {
+	c := &BaseConfiguration{
 		Configuration: azugocfg.New(),
 	}
+
+	for _, opt := range opts {
+		opt(c)
+	}
+
+	return c
 }
 
-// Bind registers defaults and environment-variable bindings with viper. A
-// service that embeds *BaseConfiguration MUST call this from its own Bind:
+// Bind registers defaults and environment-variable bindings with viper, after it
+// has waited for the secret files the environment names (see SecretFileWait). A
+// service that embeds *BaseConfiguration MUST call this from its own Bind, before
+// it reads a secret of its own:
 //
 //	func (c *Configuration) Bind(_ string, v *viper.Viper) {
 //	 c.BaseConfiguration.Bind("", v)
 //	 // service-specific bindings…
 //	}
 func (c *BaseConfiguration) Bind(_ string, v *viper.Viper) {
+	v.SetDefault("secret_file_wait", defaultSecretFileWait)
+	_ = v.BindEnv("secret_file_wait", secretFileWaitEnv)
+
+	// Before anything reads a secret, the framework's own cache password included.
+	c.waitForSecretFiles(v)
+
+	// The framework binds its core section by itself before this method runs, so it has
+	// read the cache password from a file that may not have been there yet. Bound again,
+	// in the same order, it reads what the wait has brought.
+	c.Core().Bind("", v)
+
 	// Always bind the Azugo base (server, cors, metrics, healthz, http_client…).
 	c.Configuration.Bind("", v)
 

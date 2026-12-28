@@ -165,9 +165,14 @@ func (c *Configuration) Validate(valid *validation.Validate) error {
 | `ELASTIC_APM_SECRET_TOKEN(_FILE)` | Only if exporting to Elastic APM (secret) |
 | `BROKER_URL` | Broker endpoint |
 | `BROKER_TLS_CERT/KEY/CA(_FILE)` | Broker client TLS material (secret, via Vault) |
+| `SECRET_FILE_WAIT` | How long the start waits for the files `<NAME>_FILE` variables name (`30s`; `0` = not at all) |
 
 Secrets follow the Vault-agent convention: `<NAME>_FILE` points at the secret file
 (`config.LoadRemoteSecret`). Each service still owns its own sub-config.
+
+`BaseConfiguration.Bind` waits for those files before anything reads one, so call it first in your own `Bind` and read
+your secrets after it. A file the service can do without is named at the construction,
+`config.New(config.WithoutWaitFor("FIRST_PERSON_FILE"))`; a test that names a missing file sets `SECRET_FILE_WAIT` to `0`.
 
 > `service.name`/`service.version` in logs come from Azugo's `server.Options.AppName`
 > /`AppVer`, not `SERVICE_NAME` — set them consistently if you want them to match.

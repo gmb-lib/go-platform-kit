@@ -62,7 +62,7 @@ tracing, and the correlation middleware installed, and the query of a request ke
 | Package | Owns |
 |---|---|
 | `platform` | `Setup(app, Options)` — the single bootstrap entrypoint (incl. `TracingOptions` for custom instrumentation and `OnFailure` for the error-audit hook) |
-| `config` | `BaseConfiguration` + the standard fleet env |
+| `config` | `BaseConfiguration` + the standard fleet env, and the wait for secret files that are still to be written |
 | `observability` | log redaction, metric naming, OpenTelemetry enablement (incl. bespoke HTTP-client tracing, cache tracing that never records a cache key, and server spans without the caller's address) |
 | `correlation` | `correlation_id`/`trace_id` middleware + context helpers, and the forwarded app instance id |
 | `errors` | the uniform RFC 9457 `application/problem+json` error envelope — produce (`NewProblem`), relay (`ParseProblem`/`Relay`), the one-install renderer, the public projection, the `err:domain:reason` taxonomy (extend it with `RegisterReason`), and the `FailureHook` fired for errors this service originates |
@@ -82,6 +82,27 @@ its content.
 Messages are not handled in order once one of them is waiting. Waiting messages also count towards the server's
 `MaxAckPending` (1000 by default): when that many are failing, no new ones are delivered until some succeed or are
 ended.
+
+### Secret files that come after the service
+
+A secret given as `<NAME>_FILE` is read once, at the start. Where another container writes the file (a secrets agent
+beside the service, say) either of the two may be first, so the start waits: until every file the environment names in
+this way is there and has content, for `SECRET_FILE_WAIT` at most (`30s` when unset, `0` to not wait). It says on
+standard error which variables it waits for, never a path or a value.
+
+The wait decides nothing: a file that never comes is read as not set, as without it, and the service's own validation
+says whether it can start. Not waited for are a variable whose value is given directly (`<NAME>` beside `<NAME>_FILE`),
+`SSL_CERT_FILE`, and the ones a service names as files it can do without:
+
+```go
+config.New(config.WithoutWaitFor("FIRST_PERSON_FILE"))
+```
+
+The framework's `health` command loads the same configuration and never waits, so a service that runs without one of
+its files stays healthy. A service told to stop while it waits stops only when the wait ends or it is killed; nothing is
+open yet by then. A file that is named inside a configuration file, not by a variable, is not waited for.
+
+A test that names a missing file on purpose sets `SECRET_FILE_WAIT` to `0`, or it takes the half minute.
 
 ### What never reaches the log
 
